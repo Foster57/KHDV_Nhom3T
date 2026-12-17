@@ -1,93 +1,134 @@
+
 """
-Trang Process Map (DFG)
-Hiển thị sơ đồ Directly-Follows Graph (DFG) dựa trên dữ liệu hành trình khách hàng.
+Process Map - DFG từ toàn bộ event log.
+Đọc kết quả đã được backend tính toán.
 """
 
 import sys
 from pathlib import Path
+
 import streamlit as st
 import pandas as pd
 import graphviz
 
-# Đảm bảo app/ nằm trong sys.path để import utils
-app_dir = Path(__file__).resolve().parent.parent
-if str(app_dir) not in sys.path:
-    sys.path.insert(0, str(app_dir))
+APP_DIR = Path(__file__).resolve().parent.parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
 
-from utils import get_data, transitions, sidebar_uploader
+from utils import PROCESSED_DIR
 
 st.set_page_config(page_title="Process Map (DFG)", layout="wide")
 st.title("🗺️ Sơ đồ quy trình (Directly-Follows Graph)")
 
-sidebar_uploader()
-df = get_data()
+@st.cache_data
+def load_dfg():
+    path = PROCESSED_DIR / "discovery" / "dfg_edges.csv"
+    return pd.read_csv(path)
 
-if df.empty:
-    st.warning("⚠️ Chưa có dữ liệu hoặc dữ liệu rỗng. Vui lòng kiểm tra lại file CSV.")
+try:
+    edges = load_dfg()
+except Exception as exc:
+    st.error(f"Không đọc được kết quả DFG: {exc}")
     st.stop()
 
-st.caption(f"📊 Dữ liệu hiện tại: **{len(df):,}** sự kiện | **{df['case_id'].nunique():,}** case")
+required = {
+    "source", "target", "frequency", "avg_gap_seconds"
+}
+missing = required - set(edges.columns)
 
-# Lấy dữ liệu transitions
-t = transitions(df)
-
-if t.empty:
-    st.info("ℹ️ Không tìm thấy quan hệ chuyển tiếp (transitions) giữa các sự kiện trong cùng case.")
+if missing:
+    st.error(f"DFG thiếu các cột: {sorted(missing)}")
     st.stop()
 
-col_mode, col_filter = st.columns([1, 2])
-with col_mode:
-    metric_type = st.radio("Chỉ số hiển thị trên cạnh:", ["Tần suất (Số lượt)", "Thời gian chờ TB (giờ)"], horizontal=True)
+st.caption(
+    "Nguồn: DFG tổng hợp từ toàn bộ event log "
+    "(20.688.242 sự kiện)."
+)
 
-# Tính tổng hợp theo luồng
-if metric_type == "Tần suất (Số lượt)":
-    flows = t.groupby(["activity", "next_activity"]).size().reset_index(name="val")
-    val_label = "lượt"
-else:
-    flows = t.groupby(["activity", "next_activity"])["wait_h"].mean().round(2).reset_index(name="val")
-    val_label = "giờ"
+c1, c2, c3 = st.columns(3)
+c1.metric("Số hoạt động", len(
+    set(edges["source"]) | set(edges["target"])
+))
+c2.metric("Loại chuyển tiếp", len(edges))
+c3.metric(
+    "Tổng lượt chuyển tiếp",
+    f"{int(edges['frequency'].sum()):,}"
+)
 
-# Đếm số lần mỗi activity xuất hiện
-act_counts = df["activity"].value_counts()
+metric_type = st.radio(
+    "Chỉ số hiển thị trên cạnh",
+    ["Tần suất (Số lượt)", "Thời gian chờ TB (giờ)"],
+    horizontal=True
+)
 
-# Bộ lọc cạnh tối thiểu
-max_count = int(flows["val"].max()) if metric_type == "Tần suất (Số lượt)" and not flows.empty else 1
-with col_filter:
-    if metric_type == "Tần suất (Số lượt)" and max_count > 1:
-        min_filter = st.slider("Lọc cạnh có số lượt tối thiểu:", 1, max_count, 1)
-        flows_filtered = flows[flows["val"] >= min_filter]
-    else:
-        flows_filtered = flows
-        st.write("")
+max_freq = int(edges["frequency"].max())
 
-# Vẽ DFG qua Graphviz
+min_filter = st.slider(
+    "Lọc cạnh có tần suất tối thiểu",
+    min_value=1,
+    max_value=max_freq,
+    value=1
+)
+
+flows = edges.loc[
+    edges["frequency"] >= min_filter
+].copy()
+
 dot = graphviz.Digraph(format="svg")
 dot.attr(rankdir="LR", bgcolor="transparent")
+dot.attr("node", fontname="Arial")
+dot.attr("edge", fontname="Arial")
 
-# Vẽ các node (hoạt động)
-for act, count in act_counts.items():
+activities = sorted(
+    set(edges["source"]) | set(edges["target"])
+)
+
+for activity in activities:
     dot.node(
-        str(act),
-        f"{act}\n({count:,})",
+        str(activity),
+        str(activity),
         shape="box",
         style="rounded,filled",
         fillcolor="#E1F5FE",
         color="#0288D1",
-        fontname="Arial",
-        fontsize="11",
+        fontsize="12"
     )
 
-# Vẽ các cạnh
-for _, row in flows_filtered.iterrows():
-    val_str = f"{row['val']:,} {val_label}" if metric_type == "Tần suất (Số lượt)" else f"{row['val']}h"
+for _, row in flows.iterrows():
+    if metric_type == "Tần suất (Số lượt)":
+        label = f"{int(row['frequency']):,} lượt"
+    else:
+        hours = row["avg_gap_seconds"] / 3600
+        label = f"{hours:,.2f} giờ"
+
     dot.edge(
-        str(row["activity"]),
-        str(row["next_activity"]),
-        label=val_str,
-        fontname="Arial",
-        fontsize="9",
+        str(row["source"]),
+        str(row["target"]),
+        label=label,
         color="#546E7A",
+        fontsize="9"
     )
 
 st.subheader("Sơ đồ Directly-Follows Graph")
 st.graphviz_chart(dot, use_container_width=True)
+
+st.subheader("Chi tiết các chuyển tiếp")
+
+display = edges.copy()
+display["avg_gap_hours"] = (
+    display["avg_gap_seconds"] / 3600
+)
+
+st.dataframe(
+    display.sort_values(
+        "frequency", ascending=False
+    ),
+    use_container_width=True,
+    hide_index=True
+)
+
+st.info(
+    "Mỗi cạnh biểu diễn hai sự kiện liên tiếp trong "
+    "cùng phiên. Thời gian trung bình có thể bị ảnh "
+    "hưởng bởi các phiên kéo dài bất thường."
+)

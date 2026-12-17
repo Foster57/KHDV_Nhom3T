@@ -2,7 +2,10 @@ import pandas as pd
 import streamlit as st
 from pathlib import Path
 
-default_path = Path(__file__).resolve().parent.parent / "data/processed/event_log_sample.csv"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+
+default_path = PROCESSED_DIR / "event_log_sample.csv"
 required = {"case_id", "activity", "timestamp"}
 
 # Ánh xạ tên cột từ các định dạng CSV khác nhau về chuẩn nội bộ
@@ -60,3 +63,13 @@ def transitions(df):
     d["next_timestamp"] = g["timestamp"].shift(-1)
     d["wait_h"] = (d["next_timestamp"] - d["timestamp"]).dt.total_seconds() / 3600
     return d.dropna(subset=["next_activity"]).reset_index(drop=True)
+
+@st.cache_data
+def load_result(relative_path):
+    path = PROCESSED_DIR / relative_path
+
+    if not path.exists():
+        st.error(f"Không tìm thấy dữ liệu: {path}")
+        st.stop()
+
+    return pd.read_csv(path)

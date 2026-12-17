@@ -54,3 +54,46 @@ data/processed/ml/*.parquet
 .env
 # Data files
 event_log_sample.csv
+
+# Frontend dependencies
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Backend dependencies
+backend/.venv/
+backend/venv/
+
+# Environment variables
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+# IDE
+.vscode/
+.idea/
+# Backend uploaded files and generated results
+backend/storage/
+backend/uploads/
+
+# Large processed datasets
+data/processed/*.parquet
+data/processed/ml/
+data/processed/discovery/case_variants.csv
+data/processed/discovery/variants.csv
+
+# Generated temporary files
+*.tmp

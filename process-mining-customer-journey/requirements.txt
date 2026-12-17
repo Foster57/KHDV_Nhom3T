@@ -1,6 +1,0 @@
-streamlit
-pandas
-pm4py
-graphviz
-scikit-learn
-plotly
